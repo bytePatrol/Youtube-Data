@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 import json
@@ -223,6 +224,7 @@ class FormatTests(unittest.TestCase):
             self.assertEqual(result.invalid_frames, 1)
             self.assertEqual(payload_decoder.call_count, 2)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS executable discovery test")
     def test_macos_media_tools_resolve_without_homebrew_on_path(self):
         original_path = os.environ.get("PATH")
         original_ffmpeg = os.environ.pop("VIDEOVAULT_FFMPEG", None)
