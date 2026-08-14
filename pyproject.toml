@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "videovault"
+version = "0.4.0"
+description = "An experimental resilient binary-over-video codec"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+keywords = ["binary-over-video", "error-correction", "ffmpeg", "h264", "reed-solomon"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: MacOS X",
+  "Operating System :: MacOS :: MacOS X",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Multimedia :: Video :: Conversion",
+  "Topic :: System :: Archiving :: Backup",
+]
+dependencies = [
+  "reedsolo>=1.7.0,<2",
+]
+
+[project.optional-dependencies]
+distribution = [
+  "certifi>=2026.7.22",
+  "pillow>=12,<13",
+  "pyinstaller>=6.22,<7",
+  "yt-dlp[default]>=2026.7.4",
+]
+
+[project.scripts]
+videovault = "videovault.cli:main"
+videovault-gui = "videovault.gui:main"
+
+[project.urls]
+Homepage = "https://github.com/bytePatrol/Youtube-Data"
+Documentation = "https://github.com/bytePatrol/Youtube-Data#readme"
+Issues = "https://github.com/bytePatrol/Youtube-Data/issues"
+Releases = "https://github.com/bytePatrol/Youtube-Data/releases"
+
+[tool.setuptools.packages.find]
+where = ["src"]

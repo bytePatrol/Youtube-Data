@@ -1,0 +1,39 @@
+# macOS and editor metadata
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+
+# Python
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated build and release outputs
+build/
+dist/
+*.vv.mp4
+*.dmg
+
+# Downloaded third-party build tools (recreated by the bootstrap script)
+vendor/macos-arm64/bin/
+
+# Superseded local-only artifacts
+/logo.png
+assets/macos/YouTubeData.icns
+assets/macos/youtube-data-icon-source.png
+/macos/
