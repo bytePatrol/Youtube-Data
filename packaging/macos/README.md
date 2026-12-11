@@ -26,20 +26,28 @@ stored in Git. The release build uses the icon source in `assets/macos`.
 
 ## Signing and notarization
 
-Without environment variables, the builder applies an ad-hoc signature for
-local testing. For public distribution, provide an Apple Developer ID
-Application identity and a `notarytool` keychain profile:
+Without environment variables, the builder applies ad-hoc signatures for
+local testing. For public distribution, follow the preflight and release gates
+in the [Apple signing and notarization policy](../../docs/APPLE_SIGNING_AND_NOTARIZATION.md).
+Provide a Developer ID Application identity and a `notarytool` Keychain profile:
 
 ```bash
-YOUTUBE_DATA_CODESIGN_IDENTITY='Developer ID Application: Example (TEAMID)' \
+YOUTUBE_DATA_CODESIGN_IDENTITY='Developer ID Application: Example (ABCD123456)' \
 YOUTUBE_DATA_NOTARY_PROFILE='YouTubeData-Notary' \
-.venv-build/bin/python scripts/build_macos_dmg.py
+.venv-build/bin/python scripts/build_macos_dmg.py --distribution
 ```
 
-The script signs with the hardened runtime, submits the DMG for notarization,
-and staples the accepted ticket when both variables are configured. The
-Developer ID certificate and notary profile remain in the builder's keychain;
-they are never placed in the project or disk image.
+Supplying signing settings opts in to distribution and requires both variables.
+The builder signs the nested code inside-out, verifies the signatures, and
+submits and staples the app before packaging it in the DMG. The signed DMG gets
+its own notarization ticket. The builder exports the final DMG and ZIPs to
+`dist/<version>-distribution/` after those steps succeed. Notary results, logs,
+and the signing manifest are saved per attempt under `build/macos-release/`.
+The Developer ID private key and notary credentials stay in Keychain.
+
+Deno uses `com.apple.security.cs.allow-jit` for V8's JIT compilation. The builder
+applies it only to the bundled Deno executable. The app launcher, bundled Python
+and its native extensions, FFmpeg, and FFprobe require no runtime exceptions.
 
 The current build targets Apple Silicon and macOS 12 or newer.
 

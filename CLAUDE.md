@@ -1,0 +1,1 @@
+For macOS release work, read [the Apple signing and notarization policy](docs/APPLE_SIGNING_AND_NOTARIZATION.md) and follow its release gates. Implement and test release automation without accessing credentials or submitting artifacts unless the owner has explicitly authorized a release. Stop and report failed gates and preserve macOS security controls.

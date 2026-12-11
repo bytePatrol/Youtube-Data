@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import argparse
+import fcntl
 import hashlib
 import os
 import platform
@@ -11,10 +13,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from macos_signing import CodeObject, Signing, notarize, run, sign, sign_app, staple, verify
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,21 +29,11 @@ PYINSTALLER_WORK = BUILD_ROOT / "pyinstaller-work"
 STAGE = BUILD_ROOT / "dmg-stage"
 MOUNT_ROOT = Path("/Volumes")
 DIST = ROOT / "dist"
+RELEASE_WORK = ROOT / "build" / "macos-release"
 APP_NAME = "YouTube Data"
 VOLUME_NAME = APP_NAME
 BUNDLE_ID = "com.bytepatrol.youtubedata"
 BACKGROUND_SIZE = (900, 560)
-
-
-def run(*args: str | Path, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    command = [str(arg) for arg in args]
-    print("+", " ".join(command), flush=True)
-    return subprocess.run(
-        command,
-        check=True,
-        text=True,
-        capture_output=capture,
-    )
 
 
 def project_version() -> str:
@@ -191,7 +186,7 @@ def validate_inputs() -> None:
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise SystemExit("Missing release inputs:\n" + "\n".join(missing))
-    for helper in ("hdiutil", "iconutil", "codesign", "osascript"):
+    for helper in ("hdiutil", "iconutil", "codesign", "ditto", "osascript", "GetFileInfo", "SetFile", "xcrun"):
         if not shutil.which(helper):
             raise SystemExit(f"Required macOS build tool was not found: {helper}")
 
@@ -204,6 +199,8 @@ def build_app(version: str) -> Path:
             "Install the distribution extra first."
         )
     run(
+        "env",
+        "YOUTUBE_DATA_DEFER_BUNDLE_SIGNING=1",
         pyinstaller,
         "--noconfirm",
         "--clean",
@@ -220,17 +217,6 @@ def build_app(version: str) -> Path:
     if info.get("CFBundleShortVersionString") != version or info.get("CFBundleIdentifier") != BUNDLE_ID:
         raise RuntimeError("The generated application metadata does not match the release configuration.")
     return app
-
-
-def sign(target: Path, identity: str) -> None:
-    command: list[str | Path] = ["codesign", "--force", "--deep", "--sign", identity]
-    if identity == "-":
-        command += ["--timestamp=none"]
-    else:
-        command += ["--options", "runtime", "--timestamp"]
-    command.append(target)
-    run(*command)
-    run("codesign", "--verify", "--deep", "--strict", "--verbose=2", target)
 
 
 def apply_custom_file_icon(target: Path, icon: Path) -> None:
@@ -287,18 +273,17 @@ end tell
         raise RuntimeError("Finder did not save the disk image layout (.DS_Store is missing).")
 
 
-def create_dmg(app: Path, icon: Path, version: str, identity: str) -> Path:
+def create_dmg(app: Path, icon: Path, final: Path) -> None:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    shutil.copytree(app, STAGE / app.name, symlinks=True)
+    run("ditto", app, STAGE / app.name)
     (STAGE / ".background").mkdir()
     make_background(STAGE / ".background/background.png")
     shutil.copy2(icon, STAGE / ".VolumeIcon.icns")
     os.symlink("/Applications", STAGE / "Applications")
 
     read_write = BUILD_ROOT / "YouTube-Data-read-write.dmg"
-    final = DIST / f"YouTube-Data-{version}-arm64.dmg"
     for path in (read_write, final):
         if path.exists():
             path.unlink()
@@ -355,19 +340,17 @@ def create_dmg(app: Path, icon: Path, version: str, identity: str) -> Path:
         final,
     )
     apply_custom_file_icon(final, icon)
-    sign(final, identity)
-    run("hdiutil", "verify", final)
-    return final
 
 
 def write_checksum(path: Path) -> Path:
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
     checksum = path.with_suffix(path.suffix + ".sha256")
     checksum.write_text(f"{digest}  {path.name}\n", encoding="utf-8")
     return checksum
 
 
-def create_resource_preserving_zip(dmg: Path) -> tuple[Path, Path]:
+def create_resource_preserving_zip(dmg: Path) -> Path:
     """Wrap the DMG so its Finder custom-icon resource survives web transfer."""
     archive = dmg.with_suffix(".zip")
     if archive.exists():
@@ -382,12 +365,11 @@ def create_resource_preserving_zip(dmg: Path) -> tuple[Path, Path]:
     ]
     print("+", " ".join(command), f"(in {dmg.parent})", flush=True)
     subprocess.run(command, check=True, cwd=dmg.parent)
-    return archive, write_checksum(archive)
+    return archive
 
 
-def create_app_archive(app: Path, version: str) -> tuple[Path, Path]:
+def create_app_archive(app: Path, archive: Path) -> Path:
     """Create a resource-preserving standalone application archive."""
-    archive = DIST / f"YouTube-Data-{version}-arm64.app.zip"
     if archive.exists():
         archive.unlink()
     run(
@@ -399,20 +381,23 @@ def create_app_archive(app: Path, version: str) -> tuple[Path, Path]:
         app,
         archive,
     )
-    return archive, write_checksum(archive)
+    return archive
 
 
-def notarize(path: Path, profile: str) -> None:
-    run("xcrun", "notarytool", "submit", path, "--keychain-profile", profile, "--wait")
-    run("xcrun", "stapler", "staple", path)
-    run("xcrun", "stapler", "validate", path)
-
-
-def main() -> int:
+def build_release(signing: Signing) -> None:
     validate_inputs()
     version = project_version()
-    identity = os.environ.get("YOUTUBE_DATA_CODESIGN_IDENTITY", "-").strip() or "-"
-    notary_profile = os.environ.get("YOUTUBE_DATA_NOTARY_PROFILE", "").strip()
+    destination = DIST / f"{version}-distribution" if signing.team else DIST
+    evidence = None
+    output = destination
+    if signing.team:
+        if destination.exists():
+            raise RuntimeError(f"Distribution output already exists: {destination}")
+        RELEASE_WORK.mkdir(parents=True, exist_ok=True)
+        evidence = Path(tempfile.mkdtemp(prefix=f"{version}-", dir=RELEASE_WORK))
+        output = evidence / "staged-assets"
+        print(f"Release evidence: {evidence}", flush=True)
+    output.mkdir(parents=True, exist_ok=True)
 
     if BUILD_ROOT.exists():
         shutil.rmtree(BUILD_ROOT)
@@ -422,27 +407,50 @@ def main() -> int:
     print(f"Building {APP_NAME} {version} for Apple Silicon macOS", flush=True)
     icon = make_icon()
     app = build_app(version)
-    sign(app, identity)
-    dmg = create_dmg(app, icon, version, identity)
-    if notary_profile:
-        if identity == "-":
-            raise SystemExit("Notarization requires YOUTUBE_DATA_CODESIGN_IDENTITY.")
-        notarize(dmg, notary_profile)
-    checksum = write_checksum(dmg)
-    archive, archive_checksum = create_resource_preserving_zip(dmg)
-    app_archive, app_archive_checksum = create_app_archive(app, version)
+    sign_app(app, signing, evidence)
+    if evidence is not None:
+        submission_zip = create_app_archive(app, evidence / "app-submission.zip")
+        notarize(submission_zip, "app", signing, evidence)
+        staple(app)
+        run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
+        run("spctl", "--assess", "--type", "execute", "--verbose=4", app)
 
+    stem = f"YouTube-Data-{version}-arm64"
+    dmg = output / f"{stem}.dmg"
+    create_dmg(app, icon, dmg)
+    sign(CodeObject(dmg), signing, runtime=False)
+    if evidence is not None:
+        verify(CodeObject(dmg), signing, runtime=False)
+        notarize(dmg, "dmg", signing, evidence)
+        staple(dmg)
+        run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=4", dmg)
+    verify(CodeObject(dmg), signing, runtime=False)
+    run("hdiutil", "verify", dmg)
+
+    archive = create_resource_preserving_zip(dmg)
+    app_archive = create_app_archive(app, output / f"{stem}.app.zip")
+    assets = [dmg, archive, app_archive]
+    checksums = [write_checksum(asset) for asset in assets]
+    if evidence is not None:
+        output.rename(destination)
     print(f"\nApplication: {app}")
-    print(f"Disk image:  {dmg}")
-    print(f"Checksum:    {checksum}")
-    print(f"Icon-safe ZIP: {archive}")
-    print(f"ZIP checksum:  {archive_checksum}")
-    print(f"Application ZIP: {app_archive}")
-    print(f"App checksum:    {app_archive_checksum}")
-    if identity == "-":
-        print("Signing:     ad-hoc (set Developer ID and notary variables for public distribution)")
-    else:
-        print(f"Signing:     {identity}")
+    for artifact in assets + checksums:
+        print(destination / artifact.name)
+    print(f"Signing: {signing.identity if signing.team else 'ad-hoc (development only)'}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--distribution", action="store_true", help="require Developer ID and notarization")
+    args = parser.parse_args()
+    signing = Signing.from_environment(distribution=args.distribution)
+    lock_path = Path(tempfile.gettempdir()) / "youtube-data-macos-build.lock"
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SystemExit("Another YouTube Data macOS build is already running on this host.") from exc
+        build_release(signing)
     return 0
 
 

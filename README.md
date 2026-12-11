@@ -84,7 +84,7 @@ The packaged release targets **Apple Silicon Macs running macOS 12 or newer**.
 
 The app bundle contains Python, FFmpeg, FFprobe, yt-dlp, Deno, and all required libraries. Homebrew and a separate Python installation are not required for normal use.
 
-The first preview release is ad-hoc signed rather than Apple-notarized. If macOS blocks the first launch, Control-click the app in Applications, choose **Open**, then confirm **Open**. The release page includes SHA-256 checksum files for independent verification.
+The release page includes SHA-256 checksum files for independent verification.
 
 ## Using the macOS app
 
