@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-YouTube Data 0.4.0 includes the following third-party software in its macOS
+YouTube Data 0.4.1 includes the following third-party software in its macOS
 distribution. The complete license texts are included in the application at
 `Contents/Frameworks/licenses`.
 
@@ -15,7 +15,7 @@ reported by running `ffmpeg -version` on the bundled executable.
 
 Copyright (c) 2000-2026 the FFmpeg developers.
 
-## yt-dlp 2026.07.04 and managed updates
+## Bundled yt-dlp and managed updates
 
 The Python yt-dlp package bundled as the offline fallback is distributed under
 The Unlicense. The application can subsequently download the official

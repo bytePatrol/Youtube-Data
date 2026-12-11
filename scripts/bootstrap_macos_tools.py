@@ -7,7 +7,6 @@ import hashlib
 import io
 import os
 import platform
-import shutil
 import stat
 import subprocess
 import sys
@@ -91,9 +90,6 @@ def install(archive: ToolArchive, payload: bytes) -> Path:
 def main() -> int:
     if sys.platform != "darwin" or platform.machine() != "arm64":
         raise SystemExit("This bootstrap targets Apple Silicon macOS.")
-    if shutil.which("xattr") is None:
-        raise SystemExit("Required macOS tool not found: xattr")
-
     for archive in ARCHIVES:
         print(f"Downloading {archive.name}...", flush=True)
         target = install(archive, download(archive))
@@ -106,11 +102,6 @@ def main() -> int:
         if launch.returncode != 0:
             target.unlink(missing_ok=True)
             raise RuntimeError(f"{archive.name} failed its launch check")
-        subprocess.run(
-            ["xattr", "-d", "com.apple.quarantine", target],
-            check=False,
-            capture_output=True,
-        )
         print(f"Installed {target.relative_to(ROOT)}", flush=True)
     return 0
 

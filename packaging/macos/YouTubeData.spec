@@ -1,7 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
+from PyInstaller.utils import osx as osxutils
 from PyInstaller.utils.hooks import collect_all
 
 
@@ -64,19 +68,34 @@ collection = COLLECT(
     name="YouTube Data",
 )
 
-app = BUNDLE(
-    collection,
-    name="YouTube Data.app",
-    icon=str(project_root / "assets/macos/YouTubeData.icns"),
-    bundle_identifier="com.bytepatrol.youtubedata",
-    info_plist={
-        "CFBundleDisplayName": "YouTube Data",
-        "CFBundleName": "YouTube Data",
-        "CFBundleShortVersionString": "0.4.0",
-        "CFBundleVersion": "4",
-        "LSApplicationCategoryType": "public.app-category.utilities",
-        "LSMinimumSystemVersion": "12.0",
-        "NSHighResolutionCapable": True,
-        "NSPrincipalClass": "NSApplication",
-    },
-)
+sign_build_binary = osxutils.sign_binary
+
+
+def sign_collected_binary(filename, identity=None, entitlements_file=None, deep=False):
+    # The release builder signs the completed bundle from the inside out.
+    # PyInstaller still needs to re-sign individual binaries after rewriting them.
+    if not deep:
+        sign_build_binary(filename, identity, entitlements_file)
+
+
+bundle_signing = nullcontext()
+if os.environ.get("YOUTUBE_DATA_DEFER_BUNDLE_SIGNING") == "1":
+    bundle_signing = patch.object(osxutils, "sign_binary", sign_collected_binary)
+
+with bundle_signing:
+    app = BUNDLE(
+        collection,
+        name="YouTube Data.app",
+        icon=str(project_root / "assets/macos/YouTubeData.icns"),
+        bundle_identifier="com.bytepatrol.youtubedata",
+        info_plist={
+            "CFBundleDisplayName": "YouTube Data",
+            "CFBundleName": "YouTube Data",
+            "CFBundleShortVersionString": "0.4.1",
+            "CFBundleVersion": "5",
+            "LSApplicationCategoryType": "public.app-category.utilities",
+            "LSMinimumSystemVersion": "12.0",
+            "NSHighResolutionCapable": True,
+            "NSPrincipalClass": "NSApplication",
+        },
+    )
