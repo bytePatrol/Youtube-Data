@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import plistlib
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -222,15 +224,96 @@ def build_app(version: str) -> Path:
     return app
 
 
-def sign(target: Path, identity: str) -> None:
-    command: list[str | Path] = ["codesign", "--force", "--deep", "--sign", identity]
+MACHO_MAGIC = {
+    bytes.fromhex(value)
+    for value in ("feedface", "cefaedfe", "feedfacf", "cffaedfe",
+                  "cafebabe", "bebafeca", "cafebabf", "bfbafeca")
+}
+CODE_BUNDLE_SUFFIXES = {".app", ".appex", ".bundle", ".plugin", ".xpc"}
+
+
+def signing_manifest(app: Path) -> tuple[list[Path], list[Path]]:
+    """Return signing targets in dependency order and all physical Mach-O files."""
+    root = app.resolve()
+    binaries = set()
+    bundles = {app}
+    for directory, subdirs, names in os.walk(app, followlinks=False):
+        for name in subdirs + names:
+            path = Path(directory) / name
+            if path.is_symlink():
+                if not path.resolve().is_relative_to(root):
+                    raise RuntimeError(f"Bundle symlink escapes the application: {path}")
+                if name in subdirs:
+                    subdirs.remove(name)
+                continue
+            if path.is_dir() and path.suffix == ".framework":
+                versions = path / "Versions"
+                if versions.is_symlink():
+                    raise RuntimeError(f"Expected a physical framework Versions directory: {versions}")
+                if versions.is_dir():
+                    bundles.update(
+                        version for version in versions.iterdir()
+                        if not version.is_symlink() and version.is_dir()
+                    )
+                else:
+                    bundles.add(path)
+            elif path.is_dir() and path.suffix in CODE_BUNDLE_SUFFIXES:
+                if (path / "Contents/Info.plist").is_file():
+                    bundles.add(path)
+            elif path.is_file():
+                with path.open("rb") as handle:
+                    magic = handle.read(4)
+                # Java classes and fat Mach-O files can share the same magic.
+                if magic in MACHO_MAGIC and "Mach-O" in run(
+                    "file", "-b", path, capture=True
+                ).stdout:
+                    binaries.add(path)
+
+    # Signing a bundle also signs its executable. Leave that executable to
+    # codesign so the bundle metadata and executable are sealed together.
+    bundle_executables = set()
+    bundles_without_executable = set()
+    for bundle in bundles:
+        if bundle == app or bundle.suffix in CODE_BUNDLE_SUFFIXES:
+            info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+            executable = info.get("CFBundleExecutable")
+            if executable:
+                bundle_executables.add((bundle / "Contents/MacOS" / executable).resolve())
+            elif bundle != app:
+                bundles_without_executable.add(bundle)
+        else:
+            framework = bundle.parent.parent if bundle.parent.name == "Versions" else bundle
+            bundle_executables.add((bundle / framework.stem).resolve())
+    targets = (bundles - bundles_without_executable) | {
+        path for path in binaries if path.resolve() not in bundle_executables
+    }
+    return sorted(targets, key=lambda path: (-len(path.parts), str(path))), sorted(binaries)
+
+
+def sign(target: Path, identity: str, *, runtime: bool = True) -> None:
+    command: list[str | Path] = ["codesign", "--force"]
     if identity == "-":
         command += ["--timestamp=none"]
     else:
-        command += ["--options", "runtime", "--timestamp"]
-    command.append(target)
-    run(*command)
-    run("codesign", "--verify", "--deep", "--strict", "--verbose=2", target)
+        if runtime:
+            command += ["--options", "runtime"]
+        command += ["--timestamp"]
+    run(*command, "--sign", identity, target)
+
+
+def verify_code(target: Path, *, deep: bool = False) -> None:
+    flags = ["--deep"] if deep else []
+    run("codesign", "--verify", *flags, "--strict", "--verbose=2", target)
+
+
+def sign_app(app: Path, identity: str) -> list[Path]:
+    targets, binaries = signing_manifest(app)
+    for target in targets:
+        sign(target, identity)
+    for target in sorted(set(targets + binaries) - {app}):
+        verify_code(target)
+    verify_code(app, deep=True)
+    return binaries
 
 
 def apply_custom_file_icon(target: Path, icon: Path) -> None:
@@ -291,7 +374,7 @@ def create_dmg(app: Path, icon: Path, version: str, identity: str) -> Path:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    shutil.copytree(app, STAGE / app.name, symlinks=True)
+    run("ditto", app, STAGE / app.name)
     (STAGE / ".background").mkdir()
     make_background(STAGE / ".background/background.png")
     shutil.copy2(icon, STAGE / ".VolumeIcon.icns")
@@ -355,13 +438,14 @@ def create_dmg(app: Path, icon: Path, version: str, identity: str) -> Path:
         final,
     )
     apply_custom_file_icon(final, icon)
-    sign(final, identity)
-    run("hdiutil", "verify", final)
+    sign(final, identity, runtime=False)
+    verify_code(final)
     return final
 
 
 def write_checksum(path: Path) -> Path:
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
     checksum = path.with_suffix(path.suffix + ".sha256")
     checksum.write_text(f"{digest}  {path.name}\n", encoding="utf-8")
     return checksum
@@ -385,9 +469,8 @@ def create_resource_preserving_zip(dmg: Path) -> tuple[Path, Path]:
     return archive, write_checksum(archive)
 
 
-def create_app_archive(app: Path, version: str) -> tuple[Path, Path]:
+def zip_app(app: Path, archive: Path) -> None:
     """Create a resource-preserving standalone application archive."""
-    archive = DIST / f"YouTube-Data-{version}-arm64.app.zip"
     if archive.exists():
         archive.unlink()
     run(
@@ -399,51 +482,6 @@ def create_app_archive(app: Path, version: str) -> tuple[Path, Path]:
         app,
         archive,
     )
-    return archive, write_checksum(archive)
-
-
-def notarize(path: Path, profile: str) -> None:
-    run("xcrun", "notarytool", "submit", path, "--keychain-profile", profile, "--wait")
-    run("xcrun", "stapler", "staple", path)
-    run("xcrun", "stapler", "validate", path)
-
-
-def main() -> int:
-    validate_inputs()
-    version = project_version()
-    identity = os.environ.get("YOUTUBE_DATA_CODESIGN_IDENTITY", "-").strip() or "-"
-    notary_profile = os.environ.get("YOUTUBE_DATA_NOTARY_PROFILE", "").strip()
-
-    if BUILD_ROOT.exists():
-        shutil.rmtree(BUILD_ROOT)
-    BUILD_ROOT.mkdir(parents=True)
-    DIST.mkdir(parents=True, exist_ok=True)
-
-    print(f"Building {APP_NAME} {version} for Apple Silicon macOS", flush=True)
-    icon = make_icon()
-    app = build_app(version)
-    sign(app, identity)
-    dmg = create_dmg(app, icon, version, identity)
-    if notary_profile:
-        if identity == "-":
-            raise SystemExit("Notarization requires YOUTUBE_DATA_CODESIGN_IDENTITY.")
-        notarize(dmg, notary_profile)
-    checksum = write_checksum(dmg)
-    archive, archive_checksum = create_resource_preserving_zip(dmg)
-    app_archive, app_archive_checksum = create_app_archive(app, version)
-
-    print(f"\nApplication: {app}")
-    print(f"Disk image:  {dmg}")
-    print(f"Checksum:    {checksum}")
-    print(f"Icon-safe ZIP: {archive}")
-    print(f"ZIP checksum:  {archive_checksum}")
-    print(f"Application ZIP: {app_archive}")
-    print(f"App checksum:    {app_archive_checksum}")
-    if identity == "-":
-        print("Signing:     ad-hoc (set Developer ID and notary variables for public distribution)")
-    else:
-        print(f"Signing:     {identity}")
-    return 0
 
 
 if __name__ == "__main__":
