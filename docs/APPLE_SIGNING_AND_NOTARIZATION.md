@@ -2,13 +2,13 @@
 
 **Version:** 1.0 | **Verified baseline:** December 8, 2026 | **Owner:** Ryan Lenahan
 
-## 1. Mission and agent instructions
+## 1. Mission and release maintainer responsibilities
 
-This file is a reusable project policy for release maintainers and coding agents. Place it in the repository root or `docs/` and reference it from `AGENTS.md` and `CLAUDE.md`. Follow it when implementing or executing macOS release builds. It applies to native Swift/SwiftUI/AppKit, Xcode, Swift Package Manager, Python-packaged apps, and hybrid applications distributed outside the Mac App Store.
+This file is a reusable project policy for release maintainers. Place it in the repository root or `docs/` and reference it from the repository's contributor instructions. Follow it when implementing or executing macOS release builds. It applies to native Swift/SwiftUI/AppKit, Xcode, Swift Package Manager, Python-packaged apps, and hybrid applications distributed outside the Mac App Store.
 
 The goal is a repeatable release pipeline that produces properly signed, notarized, stapled, tested distribution artifacts without weakening macOS security or requiring repeated owner interaction. Notarization is not App Store review and is not a guarantee of application security or functionality.
 
-**Agent operating contract:** inspect the existing project first; reuse its build system and release scripts; implement only missing functionality; preserve bundle identifiers, necessary entitlements and existing functionality; run appropriate tests; record evidence; and stop on a failed release gate. Do not redesign the project merely to implement signing. Do not claim a release passed unless actual command results demonstrate it.
+Inspect the existing project first. Reuse its build system and release scripts, implement only missing functionality, and preserve bundle identifiers, necessary entitlements and existing functionality. Run appropriate tests, record evidence, and stop on a failed release gate. Do not redesign the project merely to implement signing. Do not claim a release passed unless actual command results demonstrate it.
 
 An explicit owner request to produce a signed/notarized release authorizes that release's build, signing and upload to Apple. Ordinary coding, testing or a request to implement release automation does not authorize signing or uploading a release. Ask only for consequential missing decisions or credentials/permissions that require owner action. Never publish to GitHub, deploy, install over a production app, or transfer credentials without separate authorization.
 
@@ -202,7 +202,6 @@ Adapt to existing conventions, not a mandatory directory migration:
 
 ```text
 APPLE_SIGNING_AND_NOTARIZATION.md
-AGENTS.md / CLAUDE.md
 scripts/
   release-macos.sh           # explicit authorized release entry point
   sign-macos.sh              # project-specific nested signing if needed
@@ -210,9 +209,9 @@ scripts/
 release/                     # ignored local output; no secrets
 ```
 
-Recommended agent workflow: one implementer updates build/signing scripts, another independently reviews entitlement changes, credential boundaries, error handling and test results. Use existing CI for build/test without signing secrets. Keep actual signing on the trusted host under owner control. A prompt or environment variable is not a security boundary: if agents share the signing account, enforce authorization using OS account separation and/or a restricted owner-controlled release process when stronger isolation is needed. Do not allow arbitrary agent-controlled code to run with access to signing credentials. Never commit `.p12`, private keys, app-specific passwords or unredacted credential logs.
+A recommended workflow assigns one maintainer to update the build and signing scripts and another to independently review entitlement changes, credential boundaries, error handling and test results. Use existing CI for builds and tests without signing secrets. Keep actual signing on the trusted host under owner control. A prompt or environment variable cannot enforce a security boundary. If maintainers or automation share the signing account, enforce authorization using OS account separation and/or a restricted owner-controlled release process when stronger isolation is needed. Do not allow arbitrary code to run with access to signing credentials. Never commit `.p12`, private keys, app-specific passwords or unredacted credential logs.
 
-A suitable `AGENTS.md` / `CLAUDE.md` reference:
+Suggested wording for the repository's contributor instructions:
 
 > For macOS release work, read `APPLE_SIGNING_AND_NOTARIZATION.md` and follow its release gates. Implement and test release automation without accessing credentials or submitting artifacts unless the owner has explicitly authorized a release. Stop and report failed gates; never bypass macOS security.
 
