@@ -226,24 +226,21 @@ class FormatTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS executable discovery test")
     def test_macos_media_tools_resolve_without_homebrew_on_path(self):
-        original_path = os.environ.get("PATH")
-        original_ffmpeg = os.environ.pop("VIDEOVAULT_FFMPEG", None)
-        original_ffprobe = os.environ.pop("VIDEOVAULT_FFPROBE", None)
-        try:
-            os.environ["PATH"] = "/usr/bin:/bin"
-            ffmpeg, ffprobe = require_ffmpeg()
-            self.assertTrue(Path(ffmpeg).is_file())
-            self.assertTrue(Path(ffprobe).is_file())
-            self.assertEqual(executable_path("ffmpeg"), ffmpeg)
-        finally:
-            if original_path is None:
-                os.environ.pop("PATH", None)
-            else:
-                os.environ["PATH"] = original_path
-            if original_ffmpeg is not None:
-                os.environ["VIDEOVAULT_FFMPEG"] = original_ffmpeg
-            if original_ffprobe is not None:
-                os.environ["VIDEOVAULT_FFPROBE"] = original_ffprobe
+        with tempfile.TemporaryDirectory() as directory:
+            fallback_dir = Path(directory) / "bin"
+            fallback_dir.mkdir()
+            ffmpeg = fallback_dir / "ffmpeg"
+            ffprobe = fallback_dir / "ffprobe"
+            for executable in (ffmpeg, ffprobe):
+                executable.touch()
+                executable.chmod(0o755)
+            with (
+                patch.dict(os.environ, {"PATH": directory}, clear=True),
+                patch("videovault.video._bundled_binary", return_value=None),
+                patch("videovault.video._COMMON_BINARY_DIRS", (fallback_dir,)),
+            ):
+                self.assertEqual(require_ffmpeg(), (str(ffmpeg), str(ffprobe)))
+                self.assertEqual(executable_path("ffmpeg"), str(ffmpeg))
 
     def test_gui_crf_parser_and_csv_report(self):
         self.assertEqual(parse_crfs("18, 23 23,42"), [18, 23, 42])
