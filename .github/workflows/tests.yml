@@ -1,9 +1,7 @@
 name: Tests
 
+# Run routine validation locally with scripts/ci_local.sh.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

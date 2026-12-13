@@ -4,7 +4,6 @@
   <p><strong>Encode any file as resilient H.264 video. Recover it locally or from an authorized YouTube copy. Verify every byte.</strong></p>
 
   [![Latest release](https://img.shields.io/github/v/release/bytePatrol/Youtube-Data?display_name=tag&sort=semver)](https://github.com/bytePatrol/Youtube-Data/releases/latest)
-  [![Tests](https://github.com/bytePatrol/Youtube-Data/actions/workflows/tests.yml/badge.svg)](https://github.com/bytePatrol/Youtube-Data/actions/workflows/tests.yml)
   [![macOS](https://img.shields.io/badge/macOS-12%2B-111111?logo=apple)](#install)
   [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab?logo=python&logoColor=white)](#command-line-interface)
   [![License](https://img.shields.io/badge/license-MIT-4c1)](LICENSE)
@@ -179,13 +178,19 @@ Finished app, DMG, resource-preserving installer ZIP, and SHA-256 files are writ
 
 ## Testing
 
-Run the complete test suite with:
+Run local CI from the repository root before submitting or merging changes.
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
+./scripts/ci_local.sh --require-clean
 ```
 
-The suite covers manifests, packet framing, CRCs, Reed–Solomon correction boundaries, raster decoding, YouTube URL validation and download orchestration, managed yt-dlp updates, duplicate-frame recovery, CLI reporting, and an FFmpeg-backed video round trip when media tools are available.
+This mode requires a clean worktree at the start and end of validation and the same commit at both checks. Staged changes, unstaged changes, and untracked files that Git does not ignore cause it to fail. For local iteration, run `./scripts/ci_local.sh` to allow a dirty worktree.
+
+Put `python3.11`, `python3.13`, `ffmpeg` (with `libx264`), and `ffprobe` on PATH. The script also checks Python 3.12 when `python3.12` is available. Package installation needs access to the configured Python package index or a populated cache.
+
+For each Python version, the script creates a fresh virtual environment under the current worktree's `build/ci-local/` directory, installs the package in editable mode, byte-compiles `src/`, `scripts/`, and `tests/`, and runs the full unittest suite. The suite includes an FFmpeg-backed H.264 round trip. The script reports the Git revision and worktree status and exits nonzero if a required check fails.
+
+Hosted CI is manual-only and reserved for explicitly authorized runs.
 
 ## Current boundaries
 
